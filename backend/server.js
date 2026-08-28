@@ -51,7 +51,7 @@ app.use(compression());
 
 app.use(
   cors({
-    origin: "https://vercel.com/ssatyaswarup8-7544s-projects/agriadvisor",
+    origin: "https://agriadvisor-seven.vercel.app",
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
