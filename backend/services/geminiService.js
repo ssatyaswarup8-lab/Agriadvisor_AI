@@ -1,169 +1,473 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
-import { SUPPORTED_LANGUAGES, resolveLanguage } from "../utils/languages.js";
+// backend/src/services/geminiService.js
 
-if (!process.env.GEMINI_API_KEY) {
-  console.error("❌ GEMINI_API_KEY is missing from environment variables.");
-  console.error("❌ Value:", process.env.GEMINI_API_KEY);
-  console.error("❌ Type:", typeof process.env.GEMINI_API_KEY);
+import { GoogleGenAI } from "@google/genai";
+
+import {
+  SUPPORTED_LANGUAGES,
+  resolveLanguage,
+} from "../utils/languages.js";
+
+// ============================================================
+// GEMINI CONFIGURATION
+// ============================================================
+
+const API_KEY = process.env.GEMINI_API_KEY;
+
+const MODEL =
+  process.env.GEMINI_MODEL || "gemini-3.7-flash";
+
+if (!API_KEY) {
+  console.error(
+    "❌ GEMINI_API_KEY is missing from backend environment variables."
+  );
 } else {
   console.log("✅ GEMINI_API_KEY is loaded.");
-  console.log(
-    `🔑 Gemini API Key: ${process.env.GEMINI_API_KEY.slice(0, 6)}...${process.env.GEMINI_API_KEY.slice(-4)}`
-  );
+  console.log(`🤖 Gemini model: ${MODEL}`);
 }
 
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+// Create Gemini client
+const ai = API_KEY
+  ? new GoogleGenAI({
+      apiKey: API_KEY,
+    })
+  : null;
 
-const getModel = () =>
-  genAI.getGenerativeModel({
-    model: process.env.GEMINI_MODEL || "gemini-3.7-flash",
-  });
+
+// ============================================================
+// LANGUAGE HELPER
+// ============================================================
+
+const getLanguage = (language = "en") => {
+  const langCode = resolveLanguage(language);
+
+  const languageName =
+    SUPPORTED_LANGUAGES[langCode] || "English";
+
+  return {
+    langCode,
+    languageName,
+  };
+};
+
+
+// ============================================================
+// GEMINI REQUEST HELPER
+// ============================================================
+
+const safeGenerate = async (
+  prompt,
+  label = "Gemini call"
+) => {
+  try {
+    if (!API_KEY) {
+      throw new Error(
+        "GEMINI_API_KEY is not configured in backend .env"
+      );
+    }
+
+    if (!ai) {
+      throw new Error(
+        "Gemini client could not be initialized."
+      );
+    }
+
+    console.log("");
+    console.log("======================================");
+    console.log(`🤖 Gemini request: ${label}`);
+    console.log(`🤖 Model: ${MODEL}`);
+    console.log("======================================");
+
+    const response = await ai.models.generateContent({
+      model: MODEL,
+      contents: prompt,
+    });
+
+    const text = response.text;
+
+    if (!text || !text.trim()) {
+      throw new Error(
+        "Gemini returned an empty response."
+      );
+    }
+
+    console.log(`✅ ${label} successful.`);
+
+    return text.trim();
+
+  } catch (error) {
+
+    console.error("");
+    console.error("======================================");
+    console.error(`❌ GEMINI ERROR: ${label}`);
+    console.error("======================================");
+
+    console.error("Message:", error?.message);
+    console.error("Status:", error?.status);
+    console.error("Status Code:", error?.statusCode);
+    console.error("Code:", error?.code);
+
+    console.error(
+      "Full error:",
+      error
+    );
+
+    console.error("======================================");
+    console.error("");
+
+    const message =
+      error?.message || String(error);
+
+    const lowerMessage =
+      message.toLowerCase();
+
+
+    // ========================================================
+    // INVALID API KEY / AUTHENTICATION
+    // ========================================================
+
+    if (
+      lowerMessage.includes("api key") ||
+      lowerMessage.includes("api_key") ||
+      lowerMessage.includes("unauthenticated") ||
+      lowerMessage.includes("401") ||
+      lowerMessage.includes("403") ||
+      error?.status === 401 ||
+      error?.status === 403
+    ) {
+      throw new Error(
+        "Gemini API key is invalid or does not have access to the Gemini API."
+      );
+    }
+
+
+    // ========================================================
+    // RATE LIMIT / QUOTA
+    // ========================================================
+
+    if (
+      lowerMessage.includes("quota") ||
+      lowerMessage.includes("resource exhausted") ||
+      lowerMessage.includes("429") ||
+      error?.status === 429 ||
+      error?.statusCode === 429
+    ) {
+      throw new Error(
+        "Gemini API quota or rate limit exceeded. Check your Google AI Studio usage and quota."
+      );
+    }
+
+
+    // ========================================================
+    // TEMPORARY SERVER ERROR
+    // ========================================================
+
+    if (
+      lowerMessage.includes("503") ||
+      lowerMessage.includes("unavailable") ||
+      lowerMessage.includes("high demand") ||
+      error?.status === 503 ||
+      error?.statusCode === 503
+    ) {
+      throw new Error(
+        "Gemini service is temporarily unavailable. Please try again."
+      );
+    }
+
+
+    // ========================================================
+    // MODEL NOT FOUND
+    // ========================================================
+
+    if (
+      lowerMessage.includes("404") ||
+      lowerMessage.includes("not found") ||
+      lowerMessage.includes("not_found") ||
+      lowerMessage.includes("model") &&
+        lowerMessage.includes("available") ||
+      error?.status === 404 ||
+      error?.statusCode === 404
+    ) {
+      throw new Error(
+        `Gemini model "${MODEL}" was not found or is not available for this API key.`
+      );
+    }
+
+
+    // ========================================================
+    // GENERIC ERROR
+    // ========================================================
+
+    throw new Error(
+      `${label} failed: ${message}`
+    );
+  }
+};
+
+
+// ============================================================
+// CLEAN GEMINI JSON
+// ============================================================
 
 const cleanJSON = (text) => {
-  // Strip markdown fences AND any leading/trailing text Gemini sometimes adds
-  let cleaned = text.replace(/```json/gi, "").replace(/```/g, "").trim();
-  const firstBrace = cleaned.indexOf("{");
-  const lastBrace = cleaned.lastIndexOf("}");
-  if (firstBrace !== -1 && lastBrace !== -1) {
-    cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+
+  let cleaned = String(text)
+    .replace(/```json/gi, "")
+    .replace(/```/g, "")
+    .trim();
+
+  const firstBrace =
+    cleaned.indexOf("{");
+
+  const lastBrace =
+    cleaned.lastIndexOf("}");
+
+  if (
+    firstBrace !== -1 &&
+    lastBrace !== -1 &&
+    lastBrace > firstBrace
+  ) {
+    cleaned =
+      cleaned.slice(
+        firstBrace,
+        lastBrace + 1
+      );
   }
+
   return cleaned;
 };
 
-// Wraps every Gemini call with consistent error handling so failures are clear, not silent
-const safeGenerate = async (prompt, label = "Gemini call") => {
-  try {
-    const model = getModel();
-    const result = await model.generateContent(prompt);
-    const text = result.response.text();
-    if (!text || !text.trim()) {
-      throw new Error("Gemini returned an empty response");
-    }
-    return text;
-  } catch (error) {
-    console.error(`[${label}] Gemini error:`, error.message);
 
-    if (error.message?.includes("503") || error.message?.includes("high demand")) {
-      throw new Error(
-        "Gemini is temporarily unavailable due to high demand. Please try again."
-      );
-    }
+// ============================================================
+// EXPLAIN RECOMMENDATION
+// ============================================================
 
-    if (error.message?.includes("API key not valid")) {
-      throw new Error("Invalid Gemini API key. Check GEMINI_API_KEY in .env");
-    }
-
-    if (error.message?.includes("quota")) {
-      throw new Error(
-        "Gemini API quota exceeded. Check your Google AI Studio usage/billing."
-      );
-    }
-
-    if (error.message?.includes("model")) {
-      throw new Error(
-        `Gemini model "${process.env.GEMINI_MODEL || "gemini-3.7-flash"}" not found or unavailable.`
-      );
-    }
-
-    throw new Error(`${label} failed: ${error.message}`);
-  }
-};
-
-// --- Explain the recommendation result ---
 export const explainRecommendation = async ({
   farmContext,
   rankings,
   recommendedCrop,
   language = "en",
 }) => {
-  const langCode = resolveLanguage(language);
-  const languageName = SUPPORTED_LANGUAGES[langCode];
+
+  const {
+    langCode,
+    languageName,
+  } = getLanguage(language);
+
 
   const prompt = `
-You are an agricultural advisor AI. A recommendation engine has already computed explainable suitability scores for candidate crops using farm evidence. Your job is ONLY to explain these results in clear, farmer-friendly language — do NOT invent new scores or rankings.
+You are AgriAdvisor AI, an agricultural advisor.
 
-CRITICAL LANGUAGE INSTRUCTION: You MUST write your ENTIRE response in ${languageName} (${langCode}). Do not use English at all unless the target language IS English. Every string value in the JSON must be in ${languageName}, including the risks and action plan. This is mandatory, not optional.
+Your task is ONLY to explain the recommendation already calculated by the application.
+
+Do NOT create new scores.
+Do NOT change the ranking.
+Do NOT invent farm data.
+
+IMPORTANT LANGUAGE RULE:
+
+Write the ENTIRE response in ${languageName} (${langCode}).
 
 Farm context:
-${JSON.stringify(farmContext, null, 2)}
 
-Computed crop rankings (already scored by the engine, 0-100):
-${JSON.stringify(rankings, null, 2)}
+${JSON.stringify(
+  farmContext,
+  null,
+  2
+)}
 
-Recommended crop: ${recommendedCrop}
+Crop rankings:
 
-Respond ONLY with a valid JSON object in this exact format. No preamble, no markdown fences, no explanation outside the JSON:
+${JSON.stringify(
+  rankings,
+  null,
+  2
+)}
+
+Recommended crop:
+
+${recommendedCrop}
+
+Return ONLY valid JSON.
+
+Use exactly this structure:
+
 {
-  "explanation": "2-4 sentence farmer-friendly explanation written entirely in ${languageName}",
-  "risks": ["risk 1 in ${languageName}", "risk 2 in ${languageName}", "risk 3 in ${languageName}"],
-  "actionPlan": ["step 1 in ${languageName}", "step 2 in ${languageName}", "step 3 in ${languageName}", "step 4 in ${languageName}"]
+  "explanation": "2-4 sentence explanation",
+  "risks": [
+    "risk 1",
+    "risk 2",
+    "risk 3"
+  ],
+  "actionPlan": [
+    "step 1",
+    "step 2",
+    "step 3",
+    "step 4"
+  ]
 }
+
+Every string must be written in ${languageName}.
 `;
 
-  const text = await safeGenerate(prompt, "explainRecommendation");
+
+  const text =
+    await safeGenerate(
+      prompt,
+      "explainRecommendation"
+    );
+
 
   try {
-    return JSON.parse(cleanJSON(text));
-  } catch (e) {
-    console.error("Failed to parse Gemini JSON response:", text);
+
+    return JSON.parse(
+      cleanJSON(text)
+    );
+
+  } catch (error) {
+
+    console.error(
+      "❌ Failed to parse Gemini JSON response."
+    );
+
+    console.error(
+      "Gemini response:",
+      text
+    );
+
     return {
-      explanation: text.slice(0, 500),
+      explanation:
+        text.slice(0, 500),
+
       risks: [],
+
       actionPlan: [],
     };
   }
 };
 
-// --- Single-shot farmer Q&A (Day 7 version) ---
+
+// ============================================================
+// ANSWER FARMER QUESTION
+// ============================================================
+
 export const answerFarmerQuestion = async ({
   question,
   farmContext,
   recentRecommendation,
   language = "en",
 }) => {
-  const langCode = resolveLanguage(language);
-  const languageName = SUPPORTED_LANGUAGES[langCode];
+
+  const {
+    langCode,
+    languageName,
+  } = getLanguage(language);
+
 
   const prompt = `
-You are AgriAdvisor AI, an agricultural advisory assistant. Answer the farmer's question using the farm context and recent recommendation data provided. Be concise, practical, and specific.
+You are AgriAdvisor AI, an agricultural assistant.
 
-CRITICAL LANGUAGE INSTRUCTION: Respond ENTIRELY in ${languageName} (${langCode}). Do not mix in English unless the target language is English. This is mandatory.
+Help the farmer with:
+
+- crops
+- soil
+- fertilizers
+- irrigation
+- pests
+- diseases
+- weather
+- crop yield
+- farming practices
+
+IMPORTANT:
+
+Respond ENTIRELY in ${languageName} (${langCode}).
 
 Farm context:
-${JSON.stringify(farmContext, null, 2)}
 
-Recent recommendation (if any):
-${JSON.stringify(recentRecommendation || {}, null, 2)}
+${JSON.stringify(
+  farmContext,
+  null,
+  2
+)}
 
-Farmer's question: "${question}"
+Recent recommendation:
 
-Respond with a helpful, plain-text answer in ${languageName} only (no JSON, no markdown headers), 2-5 sentences.
+${JSON.stringify(
+  recentRecommendation || {},
+  null,
+  2
+)}
+
+Farmer question:
+
+${question}
+
+Give a practical answer in ${languageName}.
+
+Keep the answer between 2 and 5 sentences.
+
+Do not use JSON.
+Do not add a heading.
 `;
 
-  const text = await safeGenerate(prompt, "answerFarmerQuestion");
+
+  const text =
+    await safeGenerate(
+      prompt,
+      "answerFarmerQuestion"
+    );
+
+
   return text.trim();
 };
 
-// --- General AI chat assistant ---
+
+// ============================================================
+// GENERAL AI CHAT
+// ============================================================
+
 export const chatWithGemini = async ({
   message,
   history = [],
   language = "en",
+  farmContext = {},
+  recentRecommendation = null,
 }) => {
-  const langCode = resolveLanguage(language);
-  const languageName = SUPPORTED_LANGUAGES[langCode];
 
-  const conversationHistory = history
-    .map((item) => {
-      const role = item.role === "user" ? "Farmer" : "AgriAdvisor AI";
-      return `${role}: ${item.text}`;
-    })
-    .join("\n");
+  const {
+    langCode,
+    languageName,
+  } = getLanguage(language);
+
+
+  const conversationHistory =
+    Array.isArray(history)
+
+      ? history
+          .map((item) => {
+
+            const role =
+              item.role === "user"
+                ? "Farmer"
+                : "AgriAdvisor AI";
+
+            return `${role}: ${
+              item.text ||
+              item.content ||
+              ""
+            }`;
+
+          })
+          .join("\n")
+
+      : "";
+
 
   const prompt = `
 You are AgriAdvisor AI, a helpful agricultural assistant.
 
 You help farmers with:
+
 - crops
 - soil
 - fertilizers
@@ -173,82 +477,145 @@ You help farmers with:
 - crop yield
 - farming practices
 
-Answer the farmer clearly and practically.
+IMPORTANT LANGUAGE RULE:
 
-CRITICAL LANGUAGE INSTRUCTION:
 Respond entirely in ${languageName} (${langCode}).
+
 Do not mix languages unless the target language is English.
 
+Farm context:
+
+${JSON.stringify(
+  farmContext,
+  null,
+  2
+)}
+
+Recent recommendation:
+
+${JSON.stringify(
+  recentRecommendation || {},
+  null,
+  2
+)}
+
 Previous conversation:
-${conversationHistory || "No previous conversation."}
+
+${
+  conversationHistory ||
+  "No previous conversation."
+}
 
 Farmer's current question:
+
 ${message}
 
-Give a helpful answer in ${languageName}.
-Keep the answer clear and reasonably concise.
+Give a helpful and practical answer.
+
+Keep the answer reasonably concise.
 `;
 
-  const text = await safeGenerate(prompt, "chatWithGemini");
+
+  const text =
+    await safeGenerate(
+      prompt,
+      "chatWithGemini"
+    );
+
 
   return text.trim();
 };
 
-// --- Multi-turn conversational Q&A (Day 14 version) ---
+
+// ============================================================
+// CONTINUE CHAT CONVERSATION
+// ============================================================
+
 export const continueChatConversation = async ({
-  history,
+  history = [],
   question,
-  farmContext,
+  farmContext = {},
   language = "en",
 }) => {
-  const langCode = resolveLanguage(language);
-  const languageName = SUPPORTED_LANGUAGES[langCode];
-  const model = getModel();
 
-  const chatHistory = history.map((m) => ({
-    role: m.role === "user" ? "user" : "model",
-    parts: [{ text: m.text }],
-  }));
+  const {
+    langCode,
+    languageName,
+  } = getLanguage(language);
 
-  try {
-    const chat = model.startChat({
-      history: [
-        {
-          role: "user",
-          parts: [
-            {
-              text: `You are AgriAdvisor AI, an agricultural advisory assistant for this farm. Farm context: ${JSON.stringify(
-                farmContext
-              )}. CRITICAL: You must respond ENTIRELY in ${languageName} (${langCode}) for every message in this conversation, no matter what language the question is asked in, unless the target language is English. Keep answers concise (2-5 sentences) and practical.`,
-            },
-          ],
-        },
-        {
-          role: "model",
-          parts: [
-            {
-              text:
-                langCode === "en"
-                  ? "Understood, I will respond in English."
-                  : `Understood, I will respond entirely in ${languageName}.`,
-            },
-          ],
-        },
-        ...chatHistory,
-      ],
-    });
 
-    const result = await chat.sendMessage(question);
-    const text = result.response.text();
-    if (!text?.trim()) throw new Error("Empty response from Gemini");
-    return text.trim();
-  } catch (error) {
-    console.error("[continueChatConversation] Gemini error:", error.message);
-    throw new Error(`Chat failed: ${error.message}`);
-  }
+  const conversationHistory =
+    Array.isArray(history)
+
+      ? history
+          .map((item) => {
+
+            const role =
+              item.role === "user"
+                ? "Farmer"
+                : "AgriAdvisor AI";
+
+            return `${role}: ${
+              item.text ||
+              item.content ||
+              ""
+            }`;
+
+          })
+          .join("\n")
+
+      : "";
+
+
+  const prompt = `
+You are AgriAdvisor AI.
+
+You are continuing a conversation with a farmer.
+
+IMPORTANT:
+
+Respond entirely in ${languageName} (${langCode}).
+
+Farm context:
+
+${JSON.stringify(
+  farmContext,
+  null,
+  2
+)}
+
+Previous conversation:
+
+${
+  conversationHistory ||
+  "No previous conversation."
+}
+
+Farmer's new question:
+
+${question}
+
+Answer practically and clearly.
+
+Keep the response between 2 and 5 sentences.
+`;
+
+
+  const text =
+    await safeGenerate(
+      prompt,
+      "continueChatConversation"
+    );
+
+
+  return text.trim();
 };
 
-// --- What-If simulation explanation ---
+
+// ============================================================
+// WHAT-IF SIMULATION
+// ============================================================
+
 export const explainWhatIf = async ({
   originalContext,
   changedContext,
@@ -256,31 +623,81 @@ export const explainWhatIf = async ({
   newRankings,
   language = "en",
 }) => {
-  const langCode = resolveLanguage(language);
-  const languageName = SUPPORTED_LANGUAGES[langCode];
+
+  const {
+    langCode,
+    languageName,
+  } = getLanguage(language);
+
 
   const prompt = `
-You are an agricultural advisor AI. A farmer changed one input in a "what-if" simulation. Explain in 2-3 sentences how and why the result changed.
+You are an agricultural advisor AI.
 
-CRITICAL: Respond entirely in ${languageName} (${langCode}).
+A farmer changed one input in a "what-if" simulation.
 
-Original context: ${JSON.stringify(originalContext)}
-Changed context: ${JSON.stringify(changedContext)}
-Original top crop: ${originalTop}
-New rankings: ${JSON.stringify(newRankings)}
+Explain how and why the result changed.
 
-Respond with plain text only, in ${languageName}, no JSON.
+IMPORTANT:
+
+Respond entirely in ${languageName} (${langCode}).
+
+Original context:
+
+${JSON.stringify(
+  originalContext,
+  null,
+  2
+)}
+
+Changed context:
+
+${JSON.stringify(
+  changedContext,
+  null,
+  2
+)}
+
+Original top crop:
+
+${originalTop}
+
+New rankings:
+
+${JSON.stringify(
+  newRankings,
+  null,
+  2
+)}
+
+Give a 2-3 sentence explanation.
+
+Return plain text only.
 `;
 
-  const text = await safeGenerate(prompt, "explainWhatIf");
+
+  const text =
+    await safeGenerate(
+      prompt,
+      "explainWhatIf"
+    );
+
+
   return text.trim();
 };
 
-// --- Simple connectivity test (used by the health-check route below) ---
-export const testGeminiConnection = async () => {
-  const text = await safeGenerate(
-    'Reply with exactly: "Gemini is connected."',
-    "testGeminiConnection"
-  );
-  return text.trim();
-};
+
+// ============================================================
+// GEMINI CONNECTION TEST
+// ============================================================
+
+export const testGeminiConnection =
+  async () => {
+
+    const text =
+      await safeGenerate(
+        'Reply with exactly: "Gemini is connected."',
+        "testGeminiConnection"
+      );
+
+    return text.trim();
+  };

@@ -1,4 +1,4 @@
-{
+ {
   "name": "agriadvisor-backend",
   "version": "1.0.0",
   "main": "server.js",
@@ -9,6 +9,7 @@
     "test": "cross-env NODE_ENV=test node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand"
   },
   "dependencies": {
+    "@google/genai": "^2.19.0",
     "@google/generative-ai": "^0.21.0",
     "bcryptjs": "^2.4.3",
     "compression": "^1.7.4",
