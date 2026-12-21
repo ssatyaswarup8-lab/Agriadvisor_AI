@@ -1,19 +1,66 @@
+
 import { weatherCache } from "./cacheService.js";
 
 // Open-Meteo requires no API key
 const BASE_URL = "https://api.open-meteo.com/v1/forecast";
 const ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive";
 
+// Common helper to fetch data from Open-Meteo
+const fetchWeatherData = async (url) => {
+  try {
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(15000),
+    });
+
+    const responseText = await res.text();
+
+    if (!res.ok) {
+      console.error("Open-Meteo HTTP Error:", res.status);
+      console.error("Open-Meteo Response:", responseText);
+
+      throw new Error(
+        `Open-Meteo returned status ${res.status}: ${responseText}`
+      );
+    }
+
+    return JSON.parse(responseText);
+  } catch (error) {
+    console.error("Open-Meteo Fetch Error:", error.message);
+    throw error;
+  }
+};
+
 export const getCurrentAndForecast = async (lat, lng) => {
+  lat = Number(lat);
+  lng = Number(lng);
+
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    throw new Error("Invalid farm location coordinates");
+  }
+
   const cacheKey = `weather:${lat.toFixed(2)}:${lng.toFixed(2)}`;
+
   const cached = weatherCache.get(cacheKey);
   if (cached) return cached;
 
-  const url = `${BASE_URL}?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code&timezone=auto&forecast_days=7`;
+  const params = new URLSearchParams({
+    latitude: lat,
+    longitude: lng,
+    current:
+      "temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m,weather_code",
+    daily:
+      "temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code",
+    timezone: "auto",
+    forecast_days: "7",
+  });
 
-  const res = await fetch(url);
-  if (!res.ok) throw new Error("Failed to fetch weather data from Open-Meteo");
-  const data = await res.json();
+  const url = `${BASE_URL}?${params.toString()}`;
+
+  const data = await fetchWeatherData(url);
+
+  if (!data.current || !data.daily || !data.daily.time) {
+    throw new Error("Invalid weather data received from Open-Meteo");
+  }
 
   const result = {
     current: {
@@ -33,15 +80,39 @@ export const getCurrentAndForecast = async (lat, lng) => {
   };
 
   weatherCache.set(cacheKey, result, 15 * 60 * 1000);
+
   return result;
 };
 
-export const getHistoricalWeather = async (lat, lng, startDate, endDate) => {
-  const url = `${ARCHIVE_URL}?latitude=${lat}&longitude=${lng}&start_date=${startDate}&end_date=${endDate}&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=auto`;
+export const getHistoricalWeather = async (
+  lat,
+  lng,
+  startDate,
+  endDate
+) => {
+  lat = Number(lat);
+  lng = Number(lng);
 
-  const res = await fetch(url);
-  if (!res.ok) throw new Error("Failed to fetch historical weather from Open-Meteo");
-  const data = await res.json();
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    throw new Error("Invalid farm location coordinates");
+  }
+
+  const params = new URLSearchParams({
+    latitude: lat,
+    longitude: lng,
+    start_date: startDate,
+    end_date: endDate,
+    daily: "temperature_2m_max,temperature_2m_min,precipitation_sum",
+    timezone: "auto",
+  });
+
+  const url = `${ARCHIVE_URL}?${params.toString()}`;
+
+  const data = await fetchWeatherData(url);
+
+  if (!data.daily || !data.daily.time) {
+    throw new Error("Invalid historical weather data received");
+  }
 
   return data.daily.time.map((date, i) => ({
     date,
@@ -72,5 +143,6 @@ export const weatherCodeToText = (code) => {
     82: "Violent rain showers",
     95: "Thunderstorm",
   };
+
   return map[code] || "Unknown";
 };

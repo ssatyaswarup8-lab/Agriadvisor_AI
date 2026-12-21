@@ -13,7 +13,7 @@ export const getFarmWeather = async (req, res) => {
     if (!farm) return res.status(404).json({ message: "Farm not found" });
 
     const { lat, lng } = farm.location || {};
-    if (!lat || !lng) {
+  if (lat == null || lng == null || lat === "" || lng === "") {
       return res.status(400).json({ message: "Farm location coordinates not set" });
     }
 
