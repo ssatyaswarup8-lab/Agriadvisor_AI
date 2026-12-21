@@ -53,6 +53,7 @@ const allowedOrigins = [
   "https://agriadvisor-seven.vercel.app",
   "https://agriadvisor-q6gic9ghk-ssatyaswarup8-7544s-projects.vercel.app",
 ];
+app.use(cors(corsOptions));
 
 const corsOptions = {
   origin: function (origin, callback) {
