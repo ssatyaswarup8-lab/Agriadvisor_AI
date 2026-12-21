@@ -1,4 +1,3 @@
-// backend/src/services/geminiService.js
 
 import { GoogleGenAI } from "@google/genai";
 
@@ -54,152 +53,168 @@ const getLanguage = (language = "en") => {
 // GEMINI REQUEST HELPER
 // ============================================================
 
+const sleep = (ms) =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
 const safeGenerate = async (
   prompt,
   label = "Gemini call"
 ) => {
-  try {
-    if (!API_KEY) {
-      throw new Error(
-        "GEMINI_API_KEY is not configured in backend .env"
-      );
-    }
 
-    if (!ai) {
-      throw new Error(
-        "Gemini client could not be initialized."
-      );
-    }
-
-    console.log("");
-    console.log("======================================");
-    console.log(`🤖 Gemini request: ${label}`);
-    console.log(`🤖 Model: ${MODEL}`);
-    console.log("======================================");
-
-    const response = await ai.models.generateContent({
-      model: MODEL,
-      contents: prompt,
-    });
-
-    const text = response.text;
-
-    if (!text || !text.trim()) {
-      throw new Error(
-        "Gemini returned an empty response."
-      );
-    }
-
-    console.log(`✅ ${label} successful.`);
-
-    return text.trim();
-
-  } catch (error) {
-
-    console.error("");
-    console.error("======================================");
-    console.error(`❌ GEMINI ERROR: ${label}`);
-    console.error("======================================");
-
-    console.error("Message:", error?.message);
-    console.error("Status:", error?.status);
-    console.error("Status Code:", error?.statusCode);
-    console.error("Code:", error?.code);
-
-    console.error(
-      "Full error:",
-      error
-    );
-
-    console.error("======================================");
-    console.error("");
-
-    const message =
-      error?.message || String(error);
-
-    const lowerMessage =
-      message.toLowerCase();
-
-
-    // ========================================================
-    // INVALID API KEY / AUTHENTICATION
-    // ========================================================
-
-    if (
-      lowerMessage.includes("api key") ||
-      lowerMessage.includes("api_key") ||
-      lowerMessage.includes("unauthenticated") ||
-      lowerMessage.includes("401") ||
-      lowerMessage.includes("403") ||
-      error?.status === 401 ||
-      error?.status === 403
-    ) {
-      throw new Error(
-        "Gemini API key is invalid or does not have access to the Gemini API."
-      );
-    }
-
-
-    // ========================================================
-    // RATE LIMIT / QUOTA
-    // ========================================================
-
-    if (
-      lowerMessage.includes("quota") ||
-      lowerMessage.includes("resource exhausted") ||
-      lowerMessage.includes("429") ||
-      error?.status === 429 ||
-      error?.statusCode === 429
-    ) {
-      throw new Error(
-        "Gemini API quota or rate limit exceeded. Check your Google AI Studio usage and quota."
-      );
-    }
-
-
-    // ========================================================
-    // TEMPORARY SERVER ERROR
-    // ========================================================
-
-    if (
-      lowerMessage.includes("503") ||
-      lowerMessage.includes("unavailable") ||
-      lowerMessage.includes("high demand") ||
-      error?.status === 503 ||
-      error?.statusCode === 503
-    ) {
-      throw new Error(
-        "Gemini service is temporarily unavailable. Please try again."
-      );
-    }
-
-
-    // ========================================================
-    // MODEL NOT FOUND
-    // ========================================================
-
-    if (
-      lowerMessage.includes("404") ||
-      lowerMessage.includes("not found") ||
-      lowerMessage.includes("not_found") ||
-      lowerMessage.includes("model") &&
-        lowerMessage.includes("available") ||
-      error?.status === 404 ||
-      error?.statusCode === 404
-    ) {
-      throw new Error(
-        `Gemini model "${MODEL}" was not found or is not available for this API key.`
-      );
-    }
-
-
-    // ========================================================
-    // GENERIC ERROR
-    // ========================================================
-
+  if (!API_KEY) {
     throw new Error(
-      `${label} failed: ${message}`
+      "GEMINI_API_KEY is not configured in backend .env"
     );
+  }
+
+  if (!ai) {
+    throw new Error(
+      "Gemini client could not be initialized."
+    );
+  }
+
+  const MAX_ATTEMPTS = 3;
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      console.log("");
+      console.log("======================================");
+      console.log(`🤖 Gemini request: ${label}`);
+      console.log(`🤖 Model: ${MODEL}`);
+      console.log(`🔄 Attempt: ${attempt}/${MAX_ATTEMPTS}`);
+      console.log("======================================");
+
+      const response = await ai.models.generateContent({
+        model: MODEL,
+        contents: prompt,
+      });
+
+      const text = response.text;
+
+      if (!text || !text.trim()) {
+        throw new Error(
+          "Gemini returned an empty response."
+        );
+      }
+
+      console.log(`✅ ${label} successful.`);
+
+      return text.trim();
+
+    } catch (error) {
+
+      console.error("");
+      console.error("======================================");
+      console.error(`❌ GEMINI ERROR: ${label}`);
+      console.error("======================================");
+
+      console.error("Message:", error?.message);
+      console.error("Status:", error?.status);
+      console.error("Status Code:", error?.statusCode);
+      console.error("Code:", error?.code);
+
+      console.error("Full error:", error);
+
+      console.error("======================================");
+      console.error("");
+
+      const message =
+        error?.message || String(error);
+
+      const lowerMessage =
+        message.toLowerCase();
+
+      const status =
+        Number(error?.status || error?.statusCode) ||
+        Number(
+          message.match(/\b(400|401|403|404|429|500|502|503|504)\b/)?.[0]
+        );
+
+      // ========================================================
+      // INVALID API KEY / AUTHENTICATION
+      // ========================================================
+
+      if (
+        lowerMessage.includes("api key") ||
+        lowerMessage.includes("api_key") ||
+        lowerMessage.includes("unauthenticated") ||
+        status === 401 ||
+        status === 403
+      ) {
+        throw new Error(
+          "Gemini API key is invalid or does not have access to the Gemini API."
+        );
+      }
+
+      // ========================================================
+      // RATE LIMIT / QUOTA
+      // ========================================================
+
+      if (
+        lowerMessage.includes("quota") ||
+        lowerMessage.includes("resource exhausted") ||
+        status === 429
+      ) {
+        throw new Error(
+          "Gemini API quota or rate limit exceeded. Check your Google AI Studio usage and quota."
+        );
+      }
+
+      // ========================================================
+      // MODEL NOT FOUND
+      // ========================================================
+
+      if (
+        status === 404 ||
+        lowerMessage.includes("not found") ||
+        lowerMessage.includes("not_found") ||
+        (
+          lowerMessage.includes("model") &&
+          lowerMessage.includes("available")
+        )
+      ) {
+        throw new Error(
+          `Gemini model "${MODEL}" was not found or is not available for this API key.`
+        );
+      }
+
+      // ========================================================
+      // TEMPORARY SERVER ERROR WITH RETRY
+      // ========================================================
+
+      const temporaryError =
+        [500, 502, 503, 504].includes(status) ||
+        lowerMessage.includes("unavailable") ||
+        lowerMessage.includes("high demand") ||
+        lowerMessage.includes("overloaded");
+
+      if (temporaryError && attempt < MAX_ATTEMPTS) {
+
+        const delay = attempt * 1500;
+
+        console.log(
+          `⏳ Gemini temporarily unavailable. Retrying in ${delay / 1000} seconds...`
+        );
+
+        await sleep(delay);
+
+        continue;
+      }
+
+      if (temporaryError) {
+        throw new Error(
+          "Gemini service is temporarily unavailable. Please try again shortly."
+        );
+      }
+
+      // ========================================================
+      // GENERIC ERROR
+      // ========================================================
+
+      throw new Error(
+        `${label} failed: ${message}`
+      );
+    }
   }
 };
 
