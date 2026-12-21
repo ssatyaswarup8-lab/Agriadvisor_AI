@@ -33,6 +33,7 @@ if (process.env.NODE_ENV !== "test") {
 
 const app = express();
 
+
 /* =====================================================
    MIDDLEWARE
 ===================================================== */
@@ -43,9 +44,6 @@ app.use(compression());
   CORS
   Frontend:
   http://localhost:5173
-
-  Backend:
-  http://localhost:5000
 */
 
 const allowedOrigins = [
@@ -53,7 +51,6 @@ const allowedOrigins = [
   "https://agriadvisor-seven.vercel.app",
   "https://agriadvisor-q6gic9ghk-ssatyaswarup8-7544s-projects.vercel.app",
 ];
-app.use(cors(corsOptions));
 
 const corsOptions = {
   origin: function (origin, callback) {
@@ -87,9 +84,11 @@ const corsOptions = {
   ],
 };
 
+// Apply CORS only after declaring corsOptions
 app.use(cors(corsOptions));
 
 app.use(express.json({ limit: "1mb" }));
+
 
 /* =====================================================
    TEST ROUTES
