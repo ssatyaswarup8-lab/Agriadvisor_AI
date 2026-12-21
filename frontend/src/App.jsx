@@ -92,15 +92,23 @@ function App() {
                 </ProtectedRoute>
               }
             />
-           <Route
-           path="/farms/:farmId/crop-history"
-            element={<CropHistory />}
-            />
+          <Route
+  path="/farms/:farmId/crop-history"
+  element={
+    <ProtectedRoute>
+      <CropHistory />
+    </ProtectedRoute>
+  }
+/>
 
-            <Route
-            path="/farms/new"
-            element={<AddFarm />}
-              />
+<Route
+  path="/farms/new"
+  element={
+    <ProtectedRoute>
+      <AddFarm />
+    </ProtectedRoute>
+  }
+/>
             <Route path="*" element={<NotFound />} />
 
           </Routes>

@@ -14,7 +14,7 @@ import {
 const API_KEY = process.env.GEMINI_API_KEY;
 
 const MODEL =
-  process.env.GEMINI_MODEL || "gemini-3.7-flash";
+  process.env.GEMINI_MODEL || "gemini-3.8-flash";
 
 if (!API_KEY) {
   console.error(

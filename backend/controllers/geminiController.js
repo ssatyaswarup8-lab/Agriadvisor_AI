@@ -287,7 +287,7 @@ export const checkGeminiHealth = async (req, res) => {
       message: reply,
       model:
         process.env.GEMINI_MODEL ||
-        "gemini-3.7-flash",
+        "gemini-3.8-flash",
     });
 
   } catch (error) {
