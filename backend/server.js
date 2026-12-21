@@ -51,6 +51,7 @@ app.use(compression());
 const allowedOrigins = [
   "http://localhost:5173",
   "https://agriadvisor-seven.vercel.app",
+  "https://agriadvisor-q6gic9ghk-ssatyaswarup8-7544s-projects.vercel.app",
 ];
 
 const corsOptions = {
