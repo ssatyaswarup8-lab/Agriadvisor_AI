@@ -15,6 +15,9 @@ const API_KEY = process.env.GEMINI_API_KEY;
 const MODEL =
   process.env.GEMINI_MODEL || "gemini-3.8-flash";
 
+const FALLBACK_MODEL =
+  process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
+
 if (!API_KEY) {
   console.error(
     "❌ GEMINI_API_KEY is missing from backend environment variables."
@@ -22,6 +25,7 @@ if (!API_KEY) {
 } else {
   console.log("✅ GEMINI_API_KEY is loaded.");
   console.log(`🤖 Gemini model: ${MODEL}`);
+  console.log(`🤖 Gemini fallback model: ${FALLBACK_MODEL}`);
 }
 
 // Create Gemini client
@@ -60,162 +64,136 @@ const safeGenerate = async (
   prompt,
   label = "Gemini call"
 ) => {
-
-  if (!API_KEY) {
+  if (!API_KEY || !ai) {
     throw new Error(
-      "GEMINI_API_KEY is not configured in backend .env"
+      "Gemini API key or client is not configured."
     );
   }
 
-  if (!ai) {
-    throw new Error(
-      "Gemini client could not be initialized."
-    );
-  }
+  const models = [...new Set([MODEL, FALLBACK_MODEL])];
 
-  const MAX_ATTEMPTS = 3;
+  for (const currentModel of models) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        console.log("");
+        console.log("======================================");
+        console.log(`🤖 Gemini request: ${label}`);
+        console.log(`🤖 Model: ${currentModel}`);
+        console.log(`🔄 Attempt: ${attempt}/2`);
+        console.log("======================================");
 
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    try {
-      console.log("");
-      console.log("======================================");
-      console.log(`🤖 Gemini request: ${label}`);
-      console.log(`🤖 Model: ${MODEL}`);
-      console.log(`🔄 Attempt: ${attempt}/${MAX_ATTEMPTS}`);
-      console.log("======================================");
+        const response = await ai.models.generateContent({
+          model: currentModel,
+          contents: prompt,
+        });
 
-      const response = await ai.models.generateContent({
-        model: MODEL,
-        contents: prompt,
-      });
+        const result = response.text;
 
-      const text = response.text;
-
-      if (!text || !text.trim()) {
-        throw new Error(
-          "Gemini returned an empty response."
-        );
-      }
-
-      console.log(`✅ ${label} successful.`);
-
-      return text.trim();
-
-    } catch (error) {
-
-      console.error("");
-      console.error("======================================");
-      console.error(`❌ GEMINI ERROR: ${label}`);
-      console.error("======================================");
-
-      console.error("Message:", error?.message);
-      console.error("Status:", error?.status);
-      console.error("Status Code:", error?.statusCode);
-      console.error("Code:", error?.code);
-
-      console.error("Full error:", error);
-
-      console.error("======================================");
-      console.error("");
-
-      const message =
-        error?.message || String(error);
-
-      const lowerMessage =
-        message.toLowerCase();
-
-      const status =
-        Number(error?.status || error?.statusCode) ||
-        Number(
-          message.match(/\b(400|401|403|404|429|500|502|503|504)\b/)?.[0]
-        );
-
-      // ========================================================
-      // INVALID API KEY / AUTHENTICATION
-      // ========================================================
-
-      if (
-        lowerMessage.includes("api key") ||
-        lowerMessage.includes("api_key") ||
-        lowerMessage.includes("unauthenticated") ||
-        status === 401 ||
-        status === 403
-      ) {
-        throw new Error(
-          "Gemini API key is invalid or does not have access to the Gemini API."
-        );
-      }
-
-      // ========================================================
-      // RATE LIMIT / QUOTA
-      // ========================================================
-
-      if (
-        lowerMessage.includes("quota") ||
-        lowerMessage.includes("resource exhausted") ||
-        status === 429
-      ) {
-        throw new Error(
-          "Gemini API quota or rate limit exceeded. Check your Google AI Studio usage and quota."
-        );
-      }
-
-      // ========================================================
-      // MODEL NOT FOUND
-      // ========================================================
-
-      if (
-        status === 404 ||
-        lowerMessage.includes("not found") ||
-        lowerMessage.includes("not_found") ||
-        (
-          lowerMessage.includes("model") &&
-          lowerMessage.includes("available")
-        )
-      ) {
-        throw new Error(
-          `Gemini model "${MODEL}" was not found or is not available for this API key.`
-        );
-      }
-
-      // ========================================================
-      // TEMPORARY SERVER ERROR WITH RETRY
-      // ========================================================
-
-      const temporaryError =
-        [500, 502, 503, 504].includes(status) ||
-        lowerMessage.includes("unavailable") ||
-        lowerMessage.includes("high demand") ||
-        lowerMessage.includes("overloaded");
-
-      if (temporaryError && attempt < MAX_ATTEMPTS) {
-
-        const delay = attempt * 1500;
+        if (!result || !result.trim()) {
+          throw new Error(
+            "Gemini returned an empty response."
+          );
+        }
 
         console.log(
-          `⏳ Gemini temporarily unavailable. Retrying in ${delay / 1000} seconds...`
+          `✅ ${label} successful using ${currentModel}.`
         );
 
-        await sleep(delay);
+        return result.trim();
 
-        continue;
-      }
+      } catch (error) {
+        console.error("");
+        console.error("======================================");
+        console.error(`❌ GEMINI ERROR: ${label}`);
+        console.error("Model:", currentModel);
+        console.error("Message:", error?.message);
+        console.error("Status:", error?.status);
+        console.error("Status Code:", error?.statusCode);
+        console.error("Code:", error?.code);
+        console.error("Full error:", error);
+        console.error("======================================");
 
-      if (temporaryError) {
+        const message =
+          error?.message || String(error);
+
+        const lowerMessage =
+          message.toLowerCase();
+
+        const status =
+          Number(error?.status || error?.statusCode) ||
+          Number(
+            message.match(/\b(400|401|403|404|408|429|500|502|503|504)\b/)?.[0]
+          );
+
+        // INVALID API KEY / AUTHENTICATION
+
+        if (
+          status === 401 ||
+          status === 403 ||
+          lowerMessage.includes("unauthenticated")
+        ) {
+          throw new Error(
+            "Gemini API key is invalid or does not have access to the Gemini API."
+          );
+        }
+
+        // RATE LIMIT / QUOTA
+
+        if (
+          status === 429 ||
+          lowerMessage.includes("quota") ||
+          lowerMessage.includes("resource exhausted")
+        ) {
+          throw new Error(
+            "Gemini API quota or rate limit exceeded. Check your Google AI Studio usage and quota."
+          );
+        }
+
+        // TEMPORARY SERVER ERROR
+
+        const temporaryError =
+          [408, 500, 502, 503, 504].includes(status) ||
+          lowerMessage.includes("high demand") ||
+          lowerMessage.includes("overloaded") ||
+          lowerMessage.includes("temporarily unavailable") ||
+          lowerMessage.includes("service unavailable");
+
+        // MODEL NOT FOUND
+
+        const modelNotFound =
+          status === 404 ||
+          lowerMessage.includes("model not found") ||
+          lowerMessage.includes("model_not_found");
+
+        if (temporaryError || modelNotFound) {
+          if (attempt < 2) {
+            const delay = attempt * 2000;
+
+            console.log(
+              `⏳ Retrying in ${delay / 1000} seconds...`
+            );
+
+            await sleep(delay);
+            continue;
+          }
+
+          console.log(
+            `⚠️ ${currentModel} failed. Trying the next model if available.`
+          );
+
+          break;
+        }
+
         throw new Error(
-          "Gemini service is temporarily unavailable. Please try again shortly."
+          `${label} failed: ${message}`
         );
       }
-
-      // ========================================================
-      // GENERIC ERROR
-      // ========================================================
-
-      throw new Error(
-        `${label} failed: ${message}`
-      );
     }
   }
+
+  throw new Error(
+    "Both Gemini models are temporarily unavailable. Please try again shortly."
+  );
 };
 
 
@@ -224,7 +202,6 @@ const safeGenerate = async (
 // ============================================================
 
 const cleanJSON = (text) => {
-
   let cleaned = String(text)
     .replace(/```json/gi, "")
     .replace(/```/g, "")
@@ -262,12 +239,10 @@ export const explainRecommendation = async ({
   recommendedCrop,
   language = "en",
 }) => {
-
   const {
     langCode,
     languageName,
   } = getLanguage(language);
-
 
   const prompt = `
 You are AgriAdvisor AI, an agricultural advisor.
@@ -324,22 +299,18 @@ Use exactly this structure:
 Every string must be written in ${languageName}.
 `;
 
-
   const text =
     await safeGenerate(
       prompt,
       "explainRecommendation"
     );
 
-
   try {
-
     return JSON.parse(
       cleanJSON(text)
     );
 
   } catch (error) {
-
     console.error(
       "❌ Failed to parse Gemini JSON response."
     );
@@ -371,12 +342,10 @@ export const answerFarmerQuestion = async ({
   recentRecommendation,
   language = "en",
 }) => {
-
   const {
     langCode,
     languageName,
   } = getLanguage(language);
-
 
   const prompt = `
 You are AgriAdvisor AI, an agricultural assistant.
@@ -425,13 +394,11 @@ Do not use JSON.
 Do not add a heading.
 `;
 
-
   const text =
     await safeGenerate(
       prompt,
       "answerFarmerQuestion"
     );
-
 
   return text.trim();
 };
@@ -448,19 +415,15 @@ export const chatWithGemini = async ({
   farmContext = {},
   recentRecommendation = null,
 }) => {
-
   const {
     langCode,
     languageName,
   } = getLanguage(language);
 
-
   const conversationHistory =
     Array.isArray(history)
-
       ? history
           .map((item) => {
-
             const role =
               item.role === "user"
                 ? "Farmer"
@@ -471,12 +434,9 @@ export const chatWithGemini = async ({
               item.content ||
               ""
             }`;
-
           })
           .join("\n")
-
       : "";
-
 
   const prompt = `
 You are AgriAdvisor AI, a helpful agricultural assistant.
@@ -530,13 +490,11 @@ Give a helpful and practical answer.
 Keep the answer reasonably concise.
 `;
 
-
   const text =
     await safeGenerate(
       prompt,
       "chatWithGemini"
     );
-
 
   return text.trim();
 };
@@ -552,19 +510,15 @@ export const continueChatConversation = async ({
   farmContext = {},
   language = "en",
 }) => {
-
   const {
     langCode,
     languageName,
   } = getLanguage(language);
 
-
   const conversationHistory =
     Array.isArray(history)
-
       ? history
           .map((item) => {
-
             const role =
               item.role === "user"
                 ? "Farmer"
@@ -575,12 +529,9 @@ export const continueChatConversation = async ({
               item.content ||
               ""
             }`;
-
           })
           .join("\n")
-
       : "";
-
 
   const prompt = `
 You are AgriAdvisor AI.
@@ -615,13 +566,11 @@ Answer practically and clearly.
 Keep the response between 2 and 5 sentences.
 `;
 
-
   const text =
     await safeGenerate(
       prompt,
       "continueChatConversation"
     );
-
 
   return text.trim();
 };
@@ -638,12 +587,10 @@ export const explainWhatIf = async ({
   newRankings,
   language = "en",
 }) => {
-
   const {
     langCode,
     languageName,
   } = getLanguage(language);
-
 
   const prompt = `
 You are an agricultural advisor AI.
@@ -689,13 +636,11 @@ Give a 2-3 sentence explanation.
 Return plain text only.
 `;
 
-
   const text =
     await safeGenerate(
       prompt,
       "explainWhatIf"
     );
-
 
   return text.trim();
 };
@@ -707,7 +652,6 @@ Return plain text only.
 
 export const testGeminiConnection =
   async () => {
-
     const text =
       await safeGenerate(
         'Reply with exactly: "Gemini is connected."',
